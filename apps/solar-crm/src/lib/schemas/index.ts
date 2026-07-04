@@ -324,6 +324,20 @@ export const projectEquipmentLineSchema = z.object({
 export type ProjectEquipmentLineInput = z.infer<typeof projectEquipmentLineSchema>;
 
 /**
+ * Add-labor-to-project line (project cost tracking). Labor is free-text: a
+ * required work description, a whole-number quantity > 0, and a non-negative
+ * unit price kept as a string so it maps onto Prisma Decimal without float
+ * rounding. Re-validated in the Server Action before any write (AD-6).
+ */
+export const projectLaborLineSchema = z.object({
+  description: nonEmptyString(200),
+  quantity: positiveIntSchema,
+  unitPrice: moneySchema,
+});
+
+export type ProjectLaborLineInput = z.infer<typeof projectLaborLineSchema>;
+
+/**
  * Create/edit Supplier payload (FR-15, AD-6). A supplier needs a name; contact
  * fields are optional. Validated on the client and re-validated in the Server
  * Action before any write.

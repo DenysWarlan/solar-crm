@@ -139,6 +139,7 @@ model Project {
   updatedAt             DateTime            @updatedAt
 
   equipmentLines        ProjectEquipment[]
+  laborLines            ProjectLabor[]
   assignment            ProjectAssignment?
   documents             ProjectDocument[]
 
@@ -205,6 +206,24 @@ model ProjectEquipment {
   @@unique([projectId, equipmentId])
   @@index([projectId])
   @@index([equipmentId])
+}
+
+/// A line of labor/work assigned to a project (project cost tracking). Unlike
+/// equipment, labor is free-text (no catalog, no inventory): a description of
+/// the work, a whole-unit quantity, and a unit price captured at add-time. The
+/// line total is quantity × unitPrice and the project labor total is their sum.
+/// Deleting the project cascades its labor lines.
+model ProjectLabor {
+  id          String   @id @default(cuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Int
+  unitPrice   Decimal  @db.Decimal(12, 2)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([projectId])
 }
 
 /// The six Equipment Categories (FR-11). Declaration order is the catalog

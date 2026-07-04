@@ -5,6 +5,14 @@
  * without hand-editing. Kept Prisma-free — this module is pure parsing metadata.
  */
 
+/** 10 MB upload ceiling, enforced before parsing to avoid OOM (FR-19). Kept here
+ * (Prisma- and xlsx-free) so the client wizard can guard oversized files before
+ * upload — the framework's Server Action / middleware body limits would otherwise
+ * truncate a >10 MB body and surface an uncaught 500 instead of a graceful reject. */
+export const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
+/** 5,000 data-row ceiling per import (FR-19). */
+export const IMPORT_MAX_ROWS = 5000;
+
 /** Logical import fields, in display order. */
 export const IMPORT_FIELDS = [
   'supplier',

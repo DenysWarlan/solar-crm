@@ -16,7 +16,12 @@ export default async function AppLayout({
 }) {
   const user = await getCurrentUser();
   if (!user) {
-    redirect('/login');
+    // The session may still carry a valid JWT for a user who is no longer
+    // authoritative (deactivated, archived, or tokenVersion bumped). A bare
+    // redirect to /login would loop, because edge middleware still sees the
+    // token as logged-in and bounces it back. Route through /signout to clear
+    // the cookie first (AD-11).
+    redirect('/signout');
   }
 
   return (

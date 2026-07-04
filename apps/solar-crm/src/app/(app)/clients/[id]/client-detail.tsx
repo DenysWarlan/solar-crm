@@ -48,13 +48,9 @@ const ACTION_LABELS: Record<string, string> = {
 };
 
 function formatTimestamp(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  // Deterministic UTC formatting so server and client render identically
+  // (a locale/timezone-dependent format causes a hydration mismatch).
+  return new Date(iso).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 }
 
 function addressLines(a: DetailAddress): string {
@@ -85,6 +81,24 @@ export function ClientDetail({
   const [isPending, startTransition] = useTransition();
   const [actionError, setActionError] = useState<string | null>(null);
   const archived = !!client.archivedAt;
+
+  // WAI-ARIA tabs keyboard support: arrow keys move (and activate) the tab,
+  // Home/End jump to the ends, and focus follows selection (roving tabindex).
+  function onTabKeyDown(e: React.KeyboardEvent<HTMLElement>) {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+    e.preventDefault();
+    const idx = TABS.indexOf(tab);
+    const next =
+      e.key === 'ArrowRight'
+        ? (idx + 1) % TABS.length
+        : e.key === 'ArrowLeft'
+          ? (idx - 1 + TABS.length) % TABS.length
+          : e.key === 'Home'
+            ? 0
+            : TABS.length - 1;
+    setTab(TABS[next]);
+    e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+  }
 
   const editInitial: ClientFormValues = {
     id: client.id,
@@ -174,13 +188,19 @@ export function ClientDetail({
       ) : null}
 
       <div className="border-b border-border">
-        <nav className="-mb-px flex gap-4" role="tablist" aria-label="Client detail sections">
+        <nav
+          className="-mb-px flex gap-4"
+          role="tablist"
+          aria-label="Client detail sections"
+          onKeyDown={onTabKeyDown}
+        >
           {TABS.map((t) => (
             <button
               key={t}
               type="button"
               role="tab"
               aria-selected={tab === t}
+              tabIndex={tab === t ? 0 : -1}
               onClick={() => setTab(t)}
               className={
                 'border-b-2 px-1 py-2.5 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ' +

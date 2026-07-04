@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useRef, useState, useTransition } from 'react';
 import { AlertCircle, CheckCircle2, FileSpreadsheet, MinusCircle, Sparkles, Upload, XCircle } from 'lucide-react';
-import { IMPORT_FIELDS, FIELD_LABELS } from '@/lib/excel/columns';
+import { IMPORT_FIELDS, FIELD_LABELS, IMPORT_MAX_BYTES } from '@/lib/excel/columns';
 import { Button } from '@/components/ui/button';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
@@ -92,11 +92,22 @@ export function ImportWizard() {
 
   function onFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const chosen = e.target.files?.[0] ?? null;
-    setFile(chosen);
     setReport(null);
     setError(null);
     setSheetName('');
     resetApplyState();
+    // Guard oversized files in the browser before uploading. Beyond mirroring the
+    // server's IMPORT_MAX_BYTES gate, this is load-bearing: a >10 MB body is
+    // truncated by Next's Server Action / middleware body limits and surfaces an
+    // uncaught 500 ("Unexpected end of form") instead of reaching readUpload's
+    // graceful rejection. Stopping here keeps the advertised 10 MB cap honest.
+    if (chosen && chosen.size > IMPORT_MAX_BYTES) {
+      setFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      setError('File exceeds the 10 MB limit.');
+      return;
+    }
+    setFile(chosen);
     if (chosen) runValidate(chosen, { duplicatePolicy });
   }
 

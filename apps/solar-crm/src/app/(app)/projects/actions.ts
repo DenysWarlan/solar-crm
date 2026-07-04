@@ -20,7 +20,12 @@ import {
   removeProjectEquipment,
   ProjectEquipmentError,
 } from '@/modules/projects/project-equipment.service';
-import { projectEquipmentLineSchema } from '@/lib/schemas';
+import {
+  addProjectLabor,
+  removeProjectLabor,
+  ProjectLaborError,
+} from '@/modules/projects/project-labor.service';
+import { projectEquipmentLineSchema, projectLaborLineSchema } from '@/lib/schemas';
 
 export interface ProjectActionResult {
   ok: boolean;
@@ -178,6 +183,72 @@ export async function removeProjectEquipmentAction(
     return { ok: true, projectId };
   } catch (err) {
     if (err instanceof ProjectEquipmentError) return { ok: false, error: err.message };
+    throw err;
+  }
+}
+
+/**
+ * Add a labor line to a project (project cost tracking). RBAC gate
+ * (projects:update) then Zod re-validation (description, qty int > 0, price),
+ * then the service. Terminal-project rejections surface as a message.
+ */
+export async function addProjectLaborAction(
+  projectId: string,
+  input: { description: string; quantity: string | number; unitPrice: string },
+): Promise<ProjectActionResult> {
+  let actor;
+  try {
+    actor = await requireRole('projects', 'update');
+  } catch (err) {
+    if (err instanceof AuthorizationError) return { ok: false, error: 'Not authorized.' };
+    throw err;
+  }
+
+  const parsed = projectLaborLineSchema.safeParse(input);
+  if (!parsed.success) {
+    const fieldErrors: Record<string, string> = {};
+    for (const issue of parsed.error.issues) {
+      const key = issue.path.join('.') || 'form';
+      if (!fieldErrors[key]) fieldErrors[key] = issue.message;
+    }
+    return { ok: false, error: 'Please fix the highlighted fields.', fieldErrors };
+  }
+
+  try {
+    await addProjectLabor(
+      projectId,
+      parsed.data.description,
+      parsed.data.quantity,
+      parsed.data.unitPrice,
+      actor.id,
+    );
+    revalidatePath(`/projects/${projectId}`);
+    return { ok: true, projectId };
+  } catch (err) {
+    if (err instanceof ProjectLaborError) return { ok: false, error: err.message };
+    throw err;
+  }
+}
+
+/** Remove a labor line from a project. RBAC gate then the service. */
+export async function removeProjectLaborAction(
+  projectId: string,
+  lineId: string,
+): Promise<ProjectActionResult> {
+  let actor;
+  try {
+    actor = await requireRole('projects', 'update');
+  } catch (err) {
+    if (err instanceof AuthorizationError) return { ok: false, error: 'Not authorized.' };
+    throw err;
+  }
+
+  try {
+    await removeProjectLabor(lineId, actor.id);
+    revalidatePath(`/projects/${projectId}`);
+    return { ok: true, projectId };
+  } catch (err) {
+    if (err instanceof ProjectLaborError) return { ok: false, error: err.message };
     throw err;
   }
 }

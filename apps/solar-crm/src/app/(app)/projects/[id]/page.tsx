@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Download } from 'lucide-react';
+import { Prisma } from '@prisma/client';
 import { requireRole, AuthorizationError, can } from '@/lib/rbac';
 import { cn } from '@/lib/utils';
 import {
@@ -17,12 +18,17 @@ import {
   canEditEquipmentLines,
 } from '@/modules/projects/project-equipment.service';
 import {
+  getProjectLabor,
+  canEditLaborLines,
+} from '@/modules/projects/project-labor.service';
+import {
   listProjectDocuments,
   isWarrantyUnlocked,
 } from '@/modules/documents/documents.service';
 import { statusLabel } from '../status-label';
 import { StatusStepper } from './status-stepper';
 import { ProjectEquipmentManager } from './equipment-manager';
+import { ProjectLaborManager } from './labor-manager';
 import { ProjectDocumentsManager } from './documents-manager';
 
 export const metadata = { title: 'Project · Solar Installation CRM' };
@@ -32,13 +38,16 @@ const ACTION_LABELS: Record<string, string> = {
   'project.status_change': 'Status changed',
   'project.equipment_add': 'Equipment added',
   'project.equipment_remove': 'Equipment removed',
+  'project.labor_add': 'Labor added',
+  'project.labor_remove': 'Labor removed',
 };
 
-const TABS = ['overview', 'equipment', 'documents', 'notes', 'activity'] as const;
+const TABS = ['overview', 'equipment', 'labor', 'documents', 'notes', 'activity'] as const;
 type Tab = (typeof TABS)[number];
 const TAB_LABELS: Record<Tab, string> = {
   overview: 'Overview',
   equipment: 'Equipment',
+  labor: 'Labor',
   documents: 'Documents',
   notes: 'Notes',
   activity: 'Activity',
@@ -78,6 +87,19 @@ export default async function ProjectDetailPage({
   const equipment = tab === 'equipment' ? await getProjectEquipment(id) : null;
   const pickerOptions = tab === 'equipment' ? await listEquipmentPickerOptions() : [];
   const canEditEquipment = canUpdate && canEditEquipmentLines(project.status);
+
+  const labor = tab === 'labor' ? await getProjectLabor(id) : null;
+  const canEditLabor = canUpdate && canEditLaborLines(project.status);
+
+  // Overview price summary: equipment + labor snapshot totals and their sum.
+  const costSummary =
+    tab === 'overview'
+      ? await Promise.all([getProjectEquipment(id), getProjectLabor(id)]).then(([eq, lab]) => ({
+          equipment: eq.totalCost,
+          labor: lab.totalCost,
+          total: new Prisma.Decimal(eq.totalCost).add(lab.totalCost).toFixed(2),
+        }))
+      : null;
 
   const documents = tab === 'documents' ? await listProjectDocuments(id) : [];
   const canUploadDocs = can(actor.role, 'documents', 'create');
@@ -163,6 +185,44 @@ export default async function ProjectDetailPage({
             </dl>
           </section>
 
+          {costSummary ? (
+            <section className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="text-sm font-semibold text-foreground">Price summary</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={`/projects/${id}/quote`}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Offer (Excel)
+                  </a>
+                  <a
+                    href={`/projects/${id}/quote/pdf`}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-foreground outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    Offer (PDF)
+                  </a>
+                </div>
+              </div>
+              <dl className="max-w-sm space-y-2 rounded-lg border border-border p-4">
+                <div className="flex items-center justify-between gap-4">
+                  <dt className="text-sm text-muted-foreground">Equipment</dt>
+                  <dd className="text-sm tabular-nums text-foreground">{costSummary.equipment}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-4">
+                  <dt className="text-sm text-muted-foreground">Labor</dt>
+                  <dd className="text-sm tabular-nums text-foreground">{costSummary.labor}</dd>
+                </div>
+                <div className="flex items-center justify-between gap-4 border-t border-border pt-2">
+                  <dt className="text-sm font-medium text-foreground">Total</dt>
+                  <dd className="text-base font-semibold tabular-nums text-foreground">{costSummary.total}</dd>
+                </div>
+              </dl>
+            </section>
+          ) : null}
+
           <section className="space-y-3">
             <h2 className="text-sm font-semibold text-foreground">Status</h2>
             <StatusStepper
@@ -184,6 +244,18 @@ export default async function ProjectDetailPage({
             totalCost={equipment.totalCost}
             options={pickerOptions}
             canEdit={canEditEquipment}
+          />
+        </section>
+      ) : null}
+
+      {tab === 'labor' && labor ? (
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold text-foreground">Labor</h2>
+          <ProjectLaborManager
+            projectId={project.id}
+            lines={labor.lines}
+            totalCost={labor.totalCost}
+            canEdit={canEditLabor}
           />
         </section>
       ) : null}

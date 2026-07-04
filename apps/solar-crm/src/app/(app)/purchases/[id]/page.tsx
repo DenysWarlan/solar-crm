@@ -15,13 +15,9 @@ function formatDate(d: Date): string {
 }
 
 function formatTimestamp(d: Date): string {
-  return d.toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  // Deterministic UTC formatting so server and client render identically
+  // (a locale/timezone-dependent format causes a hydration mismatch).
+  return d.toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
 }
 
 /** Purchase detail (FR-17): supplier, date, status, line items with snapshot prices and total. */

@@ -11,14 +11,15 @@ import {
   IMPORT_FIELDS,
   REQUIRED_FIELDS,
   FIELD_LABELS,
+  IMPORT_MAX_BYTES,
+  IMPORT_MAX_ROWS,
   matchField,
   type ImportField,
 } from './columns';
 
-/** 10 MB upload ceiling, enforced before parsing to avoid OOM (FR-19). */
-export const IMPORT_MAX_BYTES = 10 * 1024 * 1024;
-/** 5,000 data-row ceiling per import (FR-19). */
-export const IMPORT_MAX_ROWS = 5000;
+// Byte / row ceilings live in the client-safe columns module (single source of
+// truth) and are re-exported here so existing server-side call sites are unchanged.
+export { IMPORT_MAX_BYTES, IMPORT_MAX_ROWS };
 
 /** A single extracted cell for one mapped field. */
 export interface RawCell {
