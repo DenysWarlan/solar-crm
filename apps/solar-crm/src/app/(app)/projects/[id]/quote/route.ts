@@ -1,9 +1,6 @@
 import { NextResponse } from 'next/server';
-import { Prisma } from '@prisma/client';
 import { requireRole, AuthorizationError } from '@/lib/rbac';
-import { getProjectDetail } from '@/modules/projects/project.service';
-import { getProjectEquipment } from '@/modules/projects/project-equipment.service';
-import { getProjectLabor } from '@/modules/projects/project-labor.service';
+import { getProjectQuote } from '@/modules/projects/project-quote.service';
 import { buildQuoteWorkbook } from '@/lib/excel/quote';
 
 /**
@@ -25,43 +22,14 @@ export async function GET(
   }
 
   const { id } = await params;
-  const project = await getProjectDetail(id);
-  if (!project) {
+  const quote = await getProjectQuote(id);
+  if (!quote) {
     return NextResponse.json({ error: 'Not found.' }, { status: 404 });
   }
 
-  const [equipment, labor] = await Promise.all([
-    getProjectEquipment(id),
-    getProjectLabor(id),
-  ]);
-  const grandTotal = new Prisma.Decimal(equipment.totalCost).add(labor.totalCost).toFixed(2);
+  const bytes = buildQuoteWorkbook(quote);
 
-  const bytes = buildQuoteWorkbook({
-    clientName: project.clientName,
-    addressLine: project.addressLine,
-    capacityKw: project.capacityKw,
-    reference: project.id,
-    issuedOn: new Date().toISOString().slice(0, 10),
-    equipment: equipment.lines.map((l) => ({
-      label: `${l.manufacturer} ${l.model}`,
-      detail: l.categoryLabel,
-      unitPrice: l.unitPrice,
-      quantity: l.quantity,
-      lineTotal: l.lineTotal,
-    })),
-    equipmentTotal: equipment.totalCost,
-    labor: labor.lines.map((l) => ({
-      label: l.description,
-      detail: '',
-      unitPrice: l.unitPrice,
-      quantity: l.quantity,
-      lineTotal: l.lineTotal,
-    })),
-    laborTotal: labor.totalCost,
-    grandTotal,
-  });
-
-  const slug = project.clientName.replace(/[^\x20-\x7e]/g, '_').replace(/[\/"]/g, '').trim() || 'project';
+  const slug = quote.clientName.replace(/[^\x20-\x7e]/g, '_').replace(/["/]/g, '').trim() || 'project';
   const fileName = `offer-${slug}.xlsx`;
   return new NextResponse(new Uint8Array(bytes), {
     status: 200,

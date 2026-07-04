@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { ArrowLeft, Download } from 'lucide-react';
-import { Prisma } from '@prisma/client';
 import { requireRole, AuthorizationError, can } from '@/lib/rbac';
 import { cn } from '@/lib/utils';
 import {
@@ -21,6 +20,7 @@ import {
   getProjectLabor,
   canEditLaborLines,
 } from '@/modules/projects/project-labor.service';
+import { sumMoney } from '@/modules/projects/project-quote.service';
 import {
   listProjectDocuments,
   isWarrantyUnlocked,
@@ -97,7 +97,7 @@ export default async function ProjectDetailPage({
       ? await Promise.all([getProjectEquipment(id), getProjectLabor(id)]).then(([eq, lab]) => ({
           equipment: eq.totalCost,
           labor: lab.totalCost,
-          total: new Prisma.Decimal(eq.totalCost).add(lab.totalCost).toFixed(2),
+          total: sumMoney(eq.totalCost, lab.totalCost),
         }))
       : null;
 
