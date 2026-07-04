@@ -10,21 +10,34 @@ permissions:
   actions: read
   contents: read
 
+env:
+  # CI-only values. The e2e dev server and Prisma need these present; they are
+  # not secrets and are safe to keep in the workflow.
+  DATABASE_URL: postgresql://solar:solar@localhost:5432/solar_crm?schema=public
+  AUTH_SECRET: ci-not-a-secret-ci-not-a-secret-32
+
 jobs:
   main:
     runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: solar
+          POSTGRES_PASSWORD: solar
+          POSTGRES_DB: solar_crm
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U solar -d solar_crm"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - uses: actions/checkout@v4
-        with:
-          filter: tree:0
-          fetch-depth: 0
 
-      # This enables task distribution via Nx Cloud
-      # Run this command as early as possible, before dependencies are installed
-      # Learn more at https://nx.dev/docs/reference/nx-cloud-cli#npx-nxcloud-startcirun
-      - run: npx nx start-ci-run --distribute-on="3 linux-medium-js" --stop-agents-after="e2e"
-
-      # Cache node_modules
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -33,9 +46,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps
 
-      # Prepend any command with "nx record --" to record its logs to Nx Cloud
-      - run: npx nx record -- npx nx format:check --base="remotes/origin/main"
-      - run: npx nx run-many -t lint test build typecheck e2e
-      # Nx Cloud recommends fixes for failures to help you get CI green faster. Learn more: https://nx.dev/docs/features/ci-features/self-healing-ci
-      - run: npx nx fix-ci
-        if: always()
+      # Prisma client + schema applied to the CI Postgres service.
+      - run: npx prisma generate --schema apps/solar-crm/prisma/schema.prisma
+      - run: npx prisma migrate deploy --schema apps/solar-crm/prisma/schema.prisma
+
+      - run: npx nx format:check
+      - run: npx nx run-many -t lint typecheck build e2e

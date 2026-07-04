@@ -1,8 +1,13 @@
 import { test, expect } from '@playwright/test';
 
-test('has title', async ({ page }) => {
+test('unauthenticated visitors are redirected to the login page', async ({
+  page,
+}) => {
   await page.goto('/');
 
-  // Expect h1 to contain a substring.
-  expect(await page.locator('h1').innerText()).toContain('Welcome');
+  // The auth middleware sends anonymous requests to /login (FR-1).
+  await expect(page).toHaveURL(/\/login/);
+  await expect(
+    page.getByRole('heading', { name: 'Solar Installation CRM' })
+  ).toBeVisible();
 });
