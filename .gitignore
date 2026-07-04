@@ -52,3 +52,19 @@ test-output
 .nx/polygraph
 .nx/self-healing
 .nx/migrate-runs
+
+# Next.js
+.next
+out
+
+# Environment files (never commit secrets)
+.env
+.env.local
+.env.*.local
+
+# Build/tooling artifacts
+tsconfig.tsbuildinfo
+.playwright-mcp
+
+# Runtime-uploaded documents (FR project documents)
+apps/solar-crm/.data

@@ -1,0 +1,478 @@
+// Solar Installation CRM — Prisma schema.
+// Later stories extend this with Client, Project, Equipment, InventoryItem
+// (AD-3 invariants), Supplier, Purchase, User/Role, etc.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+/// RBAC roles (PRD §10). One role per user (AD-11). Role is re-read from the
+/// database per request; it is never cached in the session token.
+enum UserRole {
+  Admin
+  SalesRep
+  OperationsManager
+  WarehouseManager
+  Viewer
+}
+
+/// The eight governed project statuses (FR-9). Transitions are mutated only by
+/// the ProjectWorkflowService (Stories 2.4/2.5); this enum just defines the set.
+/// `Completed` and `Cancelled` are terminal.
+enum ProjectStatus {
+  NewLead
+  Contacted
+  OfferSent
+  ContractSigned
+  InstallationPlanned
+  InProgress
+  Completed
+  Cancelled
+}
+
+/// Application user. Credentials auth (FR-1): password stored hashed only.
+/// Archive-over-delete (AD-8): archivedAt set instead of hard delete.
+model User {
+  id             String    @id @default(cuid())
+  email          String    @unique
+  name           String?
+  hashedPassword String
+  role           UserRole  @default(Viewer)
+  isActive       Boolean   @default(true)
+  archivedAt     DateTime?
+  /// Monotonic session generation. Bumped on password reset (and future
+  /// force-logout) to invalidate every previously issued JWT (AD-11).
+  tokenVersion   Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  passwordResetTokens PasswordResetToken[]
+
+  @@index([archivedAt])
+}
+
+/// Single-use, time-boxed password reset token (FR-1). The raw token is never
+/// stored — only its SHA-256 hash — so a database read cannot mint valid
+/// tokens. Consumed via usedAt; expired via expiresAt.
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+}
+
+/// Client (customer). Archive-over-delete (AD-10): a hard delete is permitted
+/// only when nothing references the client; otherwise `archivedAt` is set and
+/// the row is excluded from default lists and pickers via the shared archive
+/// query helper. External references (Projects, added in Epic 2) use
+/// `onDelete: Restrict` to enforce this at the database even if a caller
+/// bypasses the service. Full address model + validation land in Story 1.8.
+model Client {
+  id         String    @id @default(cuid())
+  name       String
+  email      String?
+  phone      String?
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  addresses  InstallationAddress[]
+  projects   Project[]
+
+  @@index([archivedAt])
+  @@index([name])
+}
+
+/// Installation site owned by a Client (FR-5). A Client has 1..n addresses
+/// (the minimum is enforced in the Zod schema + service, not the DB). Deleting
+/// the owning Client cascades its addresses — they are owned children, not
+/// external references. Projects (Epic 2) will reference a specific address
+/// with `onDelete: Restrict` (AD-10).
+model InstallationAddress {
+  id         String    @id @default(cuid())
+  clientId   String
+  client     Client    @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  label      String?
+  line1      String
+  line2      String?
+  city       String
+  region     String?
+  postalCode String?
+  country    String?
+  /// Archive-over-delete (AD-10): an archived address is hidden from the project
+  /// address picker but its existing projects stay bound to it.
+  archivedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  projects   Project[]
+
+  @@index([clientId])
+  @@index([archivedAt])
+}
+
+/// Installation project (FR-10). Permanently bound to one Client and one of that
+/// client's InstallationAddresses — the binding is immutable (no re-parenting).
+/// Both foreign keys use `onDelete: Restrict`: a referenced client or address
+/// cannot be hard-deleted, only archived (AD-10). Governed status transitions
+/// (FR-9) are applied by the ProjectWorkflowService in Stories 2.4/2.5.
+model Project {
+  id                    String              @id @default(cuid())
+  clientId              String
+  client                Client              @relation(fields: [clientId], references: [id], onDelete: Restrict)
+  installationAddressId String
+  installationAddress   InstallationAddress @relation(fields: [installationAddressId], references: [id], onDelete: Restrict)
+  capacityKw            Decimal             @db.Decimal(10, 2)
+  status                ProjectStatus       @default(NewLead)
+  installDate           DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  equipmentLines        ProjectEquipment[]
+  assignment            ProjectAssignment?
+  documents             ProjectDocument[]
+
+  @@index([clientId])
+  @@index([installationAddressId])
+  @@index([status])
+  @@index([installDate])
+}
+
+/// Typed project paperwork (FR-24). Declaration order is the slot display order.
+/// The Warranty slot is gated: a Warranty document may only be uploaded once the
+/// project has reached `Completed`. Already-uploaded documents of any type are
+/// retained if the project later reverts or is cancelled.
+enum DocumentCategory {
+  Quotation
+  Contract
+  Invoice
+  Warranty
+}
+
+/// A file attached to a project (FR-24). Bytes live behind the swappable
+/// DocumentStorage interface (`lib/storage`), keyed by `storageKey`; this row is
+/// the metadata. The MIME allow-list and size cap are enforced in the service on
+/// upload. Deleting the project cascades its documents (and the service removes
+/// the backing blobs).
+model ProjectDocument {
+  id         String           @id @default(cuid())
+  projectId  String
+  project    Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  category   DocumentCategory
+  fileName   String
+  mimeType   String
+  sizeBytes  Int
+  /// Opaque key into the storage backend (a random UUID) — unique so a blob is
+  /// never shared between rows.
+  storageKey String           @unique
+  uploadedBy String?
+  createdAt  DateTime         @default(now())
+
+  @@index([projectId])
+  @@index([projectId, category])
+}
+
+/// A line of equipment assigned to a project (FR-8, AD-8). The unit price is
+/// snapshotted from the catalog at add-time and is immutable, so the project
+/// total holds even if the model is later re-priced or archived. Deleting the
+/// project cascades its lines; the Equipment FK is `onDelete: Restrict` so a
+/// referenced model can only be archived, never hard-deleted (AD-10). At most
+/// one line per (project, equipment) — the line id also becomes the inventory
+/// reservation key at Contract Signed (Story 2.5).
+model ProjectEquipment {
+  id                String    @id @default(cuid())
+  projectId         String
+  project           Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  equipmentId       String
+  equipment         Equipment @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  quantity          Int
+  /// Snapshot of the catalog list price at add-time (AD-8). Immutable — later
+  /// price edits or archiving of the model do not change it.
+  unitPriceSnapshot Decimal   @db.Decimal(12, 2)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@unique([projectId, equipmentId])
+  @@index([projectId])
+  @@index([equipmentId])
+}
+
+/// The six Equipment Categories (FR-11). Declaration order is the catalog
+/// filter/display order. A model's category is fixed once it is referenced by
+/// a purchase item or assigned equipment (FR-12) because the spec JSON schema
+/// is category-bound.
+enum EquipmentCategory {
+  SolarPanel
+  Inverter
+  Battery
+  MountingSystem
+  Optimizer
+  Cable
+}
+
+/// A catalog model of a physical component (FR-12). Defined once with
+/// manufacturer, model, category-keyed specs (JSON), warranty, and price.
+/// Distinct from its stock (InventoryItem, 1:1). Archive-over-delete (AD-10):
+/// a referenced or non-zero-stock model is archived, never hard-deleted, and
+/// hidden from pickers while retained for history.
+model Equipment {
+  id           String            @id @default(cuid())
+  manufacturer String
+  model        String
+  category     EquipmentCategory
+  /// Category-keyed structured specs, validated by a per-category Zod schema
+  /// on write (FR-12). Stored as JSON so each category carries its own fields.
+  specs        Json              @default("{}")
+  warrantyMonths Int?
+  /// Current list price — the source for snapshots taken at assignment/purchase
+  /// time (AD-8). Editing it affects future snapshots only.
+  price        Decimal           @db.Decimal(12, 2)
+  archivedAt   DateTime?
+  createdAt    DateTime          @default(now())
+  updatedAt    DateTime          @updatedAt
+
+  inventoryItem InventoryItem?
+  projectLines  ProjectEquipment[]
+  purchaseItems PurchaseItem[]
+
+  @@index([category])
+  @@index([archivedAt])
+  @@index([manufacturer])
+}
+
+/// Per-model stock ledger (FR-13, FR-14, AD-3). Created 1:1 with its Equipment
+/// at Total=Available=Reserved=0. The InventoryService (Story 3.4) is the sole
+/// mutator and holds the invariants Total = Available + Reserved, Available >= 0,
+/// Reserved >= 0 under a row lock. Quantities are whole units.
+model InventoryItem {
+  id                String    @id @default(cuid())
+  equipmentId       String    @unique
+  equipment         Equipment @relation(fields: [equipmentId], references: [id], onDelete: Cascade)
+  total             Int       @default(0)
+  available         Int       @default(0)
+  reserved          Int       @default(0)
+  /// Low-stock alert threshold (FR-13): null disables alerting; 0 alerts when
+  /// Available hits zero; N alerts when Available < N.
+  lowStockThreshold Int?
+  reservations      InventoryReservation[]
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+}
+
+/// Lifecycle of a single reservation ledger row (Story 3.4, FR-14).
+enum ReservationStatus {
+  Active
+  Consumed
+  Released
+}
+
+/// Idempotency ledger for InventoryService (FR-14, AD-3). One row per
+/// caller-supplied reservation id (e.g. a project's assigned-equipment line).
+/// `reserve` creates it Active; `consume`/`release` move it to a terminal state.
+/// The row lock is taken on the parent InventoryItem, so all reservation
+/// mutations for one item are serialized; this table gives reserve/consume/
+/// release their idempotency (repeat calls with the same id are no-ops).
+model InventoryReservation {
+  id              String            @id
+  inventoryItemId String
+  inventoryItem   InventoryItem     @relation(fields: [inventoryItemId], references: [id], onDelete: Cascade)
+  quantity        Int
+  status          ReservationStatus @default(Active)
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  @@index([inventoryItemId])
+}
+
+/// Supplier of equipment (FR-15). Archive-over-delete (AD-10): a supplier
+/// referenced by any purchase is archived, never hard-deleted, and hidden from
+/// the purchase supplier picker while retained for history. Purchases use
+/// `onDelete: Restrict` to enforce this at the database even if a caller bypasses
+/// the service.
+model Supplier {
+  id          String    @id @default(cuid())
+  name        String
+  email       String?
+  phone       String?
+  contactName String?
+  notes       String?
+  archivedAt  DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  purchases   Purchase[]
+
+  @@index([archivedAt])
+  @@index([name])
+}
+
+/// Lifecycle of a purchase (FR-18). A `Draft` is editable; `Posted` is immutable
+/// and has already added its quantities to inventory. Posting is a one-way,
+/// idempotent transition guarded by the PurchaseService (Story 4.4).
+enum PurchaseStatus {
+  Draft
+  Posted
+}
+
+/// A stock purchase from a supplier (FR-16, FR-17, FR-18). Carries a supplier,
+/// a purchase date (never in the future — enforced in the Zod schema + service),
+/// and 1..n line items. Posting it (Story 4.4) increments each item's inventory
+/// Total and Available in one transaction and flips the status to `Posted`, after
+/// which the purchase is read-only. The supplier FK is `onDelete: Restrict`
+/// (AD-10). Deleting a Draft cascades its items.
+model Purchase {
+  id           String         @id @default(cuid())
+  supplierId   String
+  supplier     Supplier       @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  purchaseDate DateTime
+  status       PurchaseStatus @default(Draft)
+  postedAt     DateTime?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+
+  items        PurchaseItem[]
+
+  @@index([supplierId])
+  @@index([status])
+  @@index([purchaseDate])
+}
+
+/// A single line of a purchase (FR-16). The unit price is snapshotted from the
+/// catalog at add-time (AD-8) and is immutable, so the purchase total holds even
+/// if the model is later re-priced. Quantity is a whole number > 0. Deleting the
+/// parent Draft cascades the item; the Equipment FK is `onDelete: Restrict` so a
+/// referenced model can only be archived, never hard-deleted (AD-10).
+model PurchaseItem {
+  id                String    @id @default(cuid())
+  purchaseId        String
+  purchase          Purchase  @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  equipmentId       String
+  equipment         Equipment @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  quantity          Int
+  unitPriceSnapshot Decimal   @db.Decimal(12, 2)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([purchaseId])
+  @@index([equipmentId])
+}
+
+/// An installation installer/technician (FR-23). A person who can belong to one
+/// or more teams. Deleting an installer cascades their team memberships; the
+/// double-booking guard reads live membership at assignment time.
+model Installer {
+  id          String       @id @default(cuid())
+  name        String
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  memberships TeamMember[]
+
+  @@index([name])
+}
+
+/// An installation crew (FR-23). Assignable only when it has ≥1 member (an empty
+/// team is not assignable). A team cannot be deleted while it has a future,
+/// non-terminal assignment — the service guard blocks it; a team with only past
+/// assignments deletes and cascades its (historical) assignment + membership rows.
+model Team {
+  id          String              @id @default(cuid())
+  name        String
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  members     TeamMember[]
+  assignments ProjectAssignment[]
+
+  @@index([name])
+}
+
+/// Membership join between a Team and an Installer (FR-23). An installer may sit
+/// on several teams; the double-booking check spans every team an installer is on.
+model TeamMember {
+  id          String    @id @default(cuid())
+  teamId      String
+  team        Team      @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  installerId String
+  installer   Installer @relation(fields: [installerId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+
+  @@unique([teamId, installerId])
+  @@index([teamId])
+  @@index([installerId])
+}
+
+/// A crew assignment binding one Team to one Project's single install day (FR-23).
+/// At most one team per project (`projectId` is unique). The install date and
+/// status are read from the Project; assigning is blocked when the team is empty,
+/// the project is unscheduled/terminal, or any of the team's installers is already
+/// booked (in any team) on that UTC day. Deleting the project or team cascades.
+model ProjectAssignment {
+  id        String   @id @default(cuid())
+  projectId String   @unique
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  teamId    String
+  team      Team     @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([teamId])
+}
+
+/// Excel bulk-import idempotency ledger (FR-21, AD-7). One row per successfully
+/// applied import batch, keyed by a client-supplied idempotency key. A replay of
+/// the same key returns the stored summary instead of raising inventory twice.
+model ImportBatch {
+  id             String   @id @default(cuid())
+  idempotencyKey String   @unique
+  importedCount  Int
+  skippedCount   Int
+  createdBy      String?
+  createdAt      DateTime @default(now())
+}
+
+/// Organization-wide settings (FR-27). A single row, keyed on a fixed id, holds
+/// company info, the default currency, the global low-stock threshold fallback,
+/// and reporting defaults. The default currency is locked once any monetary data
+/// exists (equipment prices, purchases, or assigned equipment) so historical
+/// amounts can never be re-denominated. The settings service is the sole writer.
+model Settings {
+  id                       String   @id
+  companyName              String?
+  companyEmail             String?
+  companyPhone             String?
+  companyAddress           String?
+  /// ISO 4217 currency code (e.g. "USD"). Locked once monetary data exists.
+  defaultCurrency          String   @default("USD")
+  /// Global low-stock threshold applied when a model has no per-item threshold.
+  defaultLowStockThreshold Int      @default(5)
+  /// Default reporting window length in whole months (rolling from today).
+  reportingRangeMonths     Int      @default(12)
+  createdAt                DateTime @default(now())
+  updatedAt                DateTime @updatedAt
+}
+
+/// Append-only audit trail written in the same transaction as the mutation
+/// it records (AD-9). Later stories extend it (e.g. actor -> User relation).
+model ActivityLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  entityType String
+  entityId   String?
+  detail     Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([createdAt])
+}

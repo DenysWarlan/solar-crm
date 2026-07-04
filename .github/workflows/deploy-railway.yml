@@ -1,0 +1,49 @@
+# Deploys solar-crm to Railway on every push to main.
+#
+# One-time setup in the GitHub repo (Settings -> Secrets and variables -> Actions):
+#   Secret   RAILWAY_TOKEN    -> a Railway *project* token
+#                               (Railway -> Project -> Settings -> Tokens).
+#   Variable RAILWAY_SERVICE  -> the Railway service name to deploy
+#                               (optional; defaults to "solar-crm").
+#
+# One-time setup in Railway (Service -> Variables):
+#   DATABASE_URL          -> connection string of the Railway Postgres plugin
+#   AUTH_SECRET           -> 32-byte random value (next-auth session signing)
+#   SEED_ADMIN_EMAIL      -> optional, only needed if you run the seed
+#   SEED_ADMIN_PASSWORD   -> optional, only needed if you run the seed
+#
+# The build/start commands themselves live in railway.json at the repo root:
+#   build:  prisma generate + nx build solar-crm
+#   start:  prisma migrate deploy + next start
+name: Deploy to Railway
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-railway
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install Railway CLI
+        run: npm i -g @railway/cli
+
+      - name: Deploy
+        run: railway up --service "${{ vars.RAILWAY_SERVICE || 'solar-crm' }}" --ci
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}

@@ -1,0 +1,22 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: solar-crm-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: solar
+      POSTGRES_PASSWORD: solar
+      POSTGRES_DB: solar_crm
+    # Host port 5433 to avoid colliding with a native Postgres on 5432.
+    ports:
+      - '5433:5432'
+    volumes:
+      - solar_crm_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U solar -d solar_crm']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  solar_crm_pgdata:
