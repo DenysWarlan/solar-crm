@@ -35,6 +35,7 @@ export async function updateSettingsAction(
     defaultCurrency: String(formData.get('defaultCurrency') ?? ''),
     defaultLowStockThreshold: String(formData.get('defaultLowStockThreshold') ?? ''),
     reportingRangeMonths: String(formData.get('reportingRangeMonths') ?? ''),
+    laborPricePerKw: String(formData.get('laborPricePerKw') ?? '0'),
   });
   if (!parsed.success) {
     return { ok: false, error: parsed.error.issues[0]?.message ?? 'Invalid settings.' };

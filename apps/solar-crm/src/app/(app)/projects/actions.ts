@@ -18,14 +18,21 @@ import {
 import {
   addProjectEquipment,
   removeProjectEquipment,
+  upsertProjectEquipmentQuantity,
   ProjectEquipmentError,
 } from '@/modules/projects/project-equipment.service';
 import {
   addProjectLabor,
   removeProjectLabor,
+  calculateProjectLabor,
   ProjectLaborError,
 } from '@/modules/projects/project-labor.service';
-import { projectEquipmentLineSchema, projectLaborLineSchema } from '@/lib/schemas';
+import {
+  reserveMissingStock,
+  setInstallStep,
+  ProjectProcurementError,
+} from '@/modules/projects/project-procurement.service';
+import { projectEquipmentLineSchema, projectLaborLineSchema, moneySchema } from '@/lib/schemas';
 
 export interface ProjectActionResult {
   ok: boolean;
@@ -164,6 +171,54 @@ export async function addProjectEquipmentAction(
   }
 }
 
+/**
+ * Apply the clamp calculator's result: upsert the end-clamp and mid-clamp
+ * equipment lines with the calculated quantities. Recalculating updates the
+ * existing lines rather than duplicating them. When the same model is chosen
+ * for both roles, the quantities are combined onto one line.
+ */
+export async function applyClampCalculationAction(
+  projectId: string,
+  input: { endEquipmentId: string; endQuantity: number; midEquipmentId: string; midQuantity: number },
+): Promise<ProjectActionResult> {
+  let actor;
+  try {
+    actor = await requireRole('projects', 'update');
+  } catch (err) {
+    if (err instanceof AuthorizationError) return { ok: false, error: 'Not authorized.' };
+    throw err;
+  }
+
+  const { endEquipmentId, midEquipmentId } = input;
+  const endQuantity = Number(input.endQuantity);
+  const midQuantity = Number(input.midQuantity);
+  if (!endEquipmentId || !midEquipmentId) {
+    return { ok: false, error: 'Select equipment models for both clamp types.' };
+  }
+  if (
+    !Number.isInteger(endQuantity) || endQuantity <= 0 ||
+    !Number.isInteger(midQuantity) || midQuantity < 0
+  ) {
+    return { ok: false, error: 'Calculated quantities are invalid.' };
+  }
+
+  try {
+    if (endEquipmentId === midEquipmentId) {
+      await upsertProjectEquipmentQuantity(projectId, endEquipmentId, endQuantity + midQuantity, actor.id);
+    } else {
+      await upsertProjectEquipmentQuantity(projectId, endEquipmentId, endQuantity, actor.id);
+      if (midQuantity > 0) {
+        await upsertProjectEquipmentQuantity(projectId, midEquipmentId, midQuantity, actor.id);
+      }
+    }
+    revalidatePath(`/projects/${projectId}`);
+    return { ok: true, projectId };
+  } catch (err) {
+    if (err instanceof ProjectEquipmentError) return { ok: false, error: err.message };
+    throw err;
+  }
+}
+
 /** Remove an equipment line from a project (FR-8). RBAC gate then the service. */
 export async function removeProjectEquipmentAction(
   projectId: string,
@@ -226,6 +281,93 @@ export async function addProjectLaborAction(
     return { ok: true, projectId };
   } catch (err) {
     if (err instanceof ProjectLaborError) return { ok: false, error: err.message };
+    throw err;
+  }
+}
+
+/**
+ * Labor calculator: replace the project's calculated labor line with
+ * price-per-kW × capacity (FR: labor calculator). RBAC gate (projects:update),
+ * money validation on the price, then the service.
+ */
+export async function calculateProjectLaborAction(
+  projectId: string,
+  input: { pricePerKw: string },
+): Promise<ProjectActionResult> {
+  let actor;
+  try {
+    actor = await requireRole('projects', 'update');
+  } catch (err) {
+    if (err instanceof AuthorizationError) return { ok: false, error: 'Not authorized.' };
+    throw err;
+  }
+
+  const parsed = moneySchema.safeParse(input.pricePerKw);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      error: 'Please fix the highlighted fields.',
+      fieldErrors: { pricePerKw: parsed.error.issues[0]?.message ?? 'Enter a valid amount' },
+    };
+  }
+
+  try {
+    await calculateProjectLabor(projectId, parsed.data, actor.id);
+    revalidatePath(`/projects/${projectId}`);
+    return { ok: true, projectId };
+  } catch (err) {
+    if (err instanceof ProjectLaborError) return { ok: false, error: err.message };
+    throw err;
+  }
+}
+
+/**
+ * Reserve available warehouse stock against the project's missing quantities
+ * (procurement top-up). RBAC gate then the service; returns how many units were
+ * newly reserved via the error-free path.
+ */
+export async function reserveProjectStockAction(
+  projectId: string,
+): Promise<ProjectActionResult & { reserved?: number }> {
+  let actor;
+  try {
+    actor = await requireRole('projects', 'update');
+  } catch (err) {
+    if (err instanceof AuthorizationError) return { ok: false, error: 'Not authorized.' };
+    throw err;
+  }
+
+  try {
+    const reserved = await reserveMissingStock(projectId, actor.id);
+    revalidatePath(`/projects/${projectId}`);
+    revalidatePath('/inventory');
+    return { ok: true, projectId, reserved };
+  } catch (err) {
+    if (err instanceof ProjectProcurementError) return { ok: false, error: err.message };
+    throw err;
+  }
+}
+
+/** Toggle an installation-checklist step. RBAC gate then the service. */
+export async function toggleInstallStepAction(
+  projectId: string,
+  stepKey: string,
+  done: boolean,
+): Promise<ProjectActionResult> {
+  let actor;
+  try {
+    actor = await requireRole('projects', 'update');
+  } catch (err) {
+    if (err instanceof AuthorizationError) return { ok: false, error: 'Not authorized.' };
+    throw err;
+  }
+
+  try {
+    await setInstallStep(projectId, stepKey, Boolean(done), actor.id);
+    revalidatePath(`/projects/${projectId}`);
+    return { ok: true, projectId };
+  } catch (err) {
+    if (err instanceof ProjectProcurementError) return { ok: false, error: err.message };
     throw err;
   }
 }

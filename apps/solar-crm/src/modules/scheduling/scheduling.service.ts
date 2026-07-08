@@ -25,6 +25,8 @@ export interface CalendarInstall {
   capacityKw: string;
   status: ProjectStatusValue;
   installDate: Date;
+  /** Last day of the range (inclusive); null = single-day install. */
+  installEndDate: Date | null;
 }
 
 export interface SchedulableProject {
@@ -40,15 +42,20 @@ function addressLineOf(a: { label: string | null; line1: string; city: string })
 }
 
 /**
- * Scheduled installs whose day falls in [from, toExclusive) (FR-22). Cancelled
- * projects are excluded so a cancelled booking drops off the calendar rather than
- * lingering as a ghost. Ordered by date for stable rendering.
+ * Scheduled installs whose day range intersects [from, toExclusive) (FR-22).
+ * A range spans installDate..installEndDate inclusive (single-day when the end
+ * is null). Cancelled projects are excluded so a cancelled booking drops off the
+ * calendar rather than lingering as a ghost. Ordered by date for stable rendering.
  */
 export async function listCalendarInstalls(from: Date, toExclusive: Date): Promise<CalendarInstall[]> {
   const rows = await prisma.project.findMany({
     where: {
       status: { not: 'Cancelled' },
-      installDate: { gte: from, lt: toExclusive },
+      installDate: { not: null, lt: toExclusive },
+      OR: [
+        { installEndDate: { gte: from } },
+        { installEndDate: null, installDate: { gte: from } },
+      ],
     },
     orderBy: { installDate: 'asc' },
     include: {
@@ -63,6 +70,7 @@ export async function listCalendarInstalls(from: Date, toExclusive: Date): Promi
     capacityKw: p.capacityKw.toFixed(2),
     status: p.status as ProjectStatusValue,
     installDate: p.installDate!,
+    installEndDate: p.installEndDate,
   }));
 }
 
@@ -98,15 +106,21 @@ function parseDay(dateStr: string): Date | null {
   return d;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Schedule (or reschedule) a project's install onto a single UTC day (FR-22).
- * Rejects a malformed or past date up front, then — under a row lock so concurrent
- * edits serialize — re-reads the status and rejects a non-schedulable project.
- * The date is stored at UTC midnight and the change is logged (AD-9).
+ * Schedule (or reschedule) a project's install onto a UTC day range (FR-22).
+ * `endDateStr` sets the last day (inclusive; same day → single-day install).
+ * When `endDateStr` is omitted the previous duration is preserved — dragging a
+ * multi-day install onto a new day shifts the whole range. Rejects a malformed
+ * or past start and an end before the start, then — under a row lock so
+ * concurrent edits serialize — re-reads the status and rejects a non-schedulable
+ * project. Days are stored at UTC midnight and the change is logged (AD-9).
  */
 export function scheduleProject(
   projectId: string,
   dateStr: string,
+  endDateStr?: string | null,
   actorId?: string | null,
 ): Promise<Date> {
   const day = parseDay(dateStr);
@@ -115,9 +129,26 @@ export function scheduleProject(
     throw new SchedulingError('Installation date can’t be in the past.');
   }
 
+  let end: Date | null | undefined;
+  if (endDateStr != null && endDateStr !== '') {
+    end = parseDay(endDateStr);
+    if (!end) throw new SchedulingError('Choose a valid installation end date.');
+    if (end.getTime() < day.getTime()) {
+      throw new SchedulingError('The end date can’t be before the start date.');
+    }
+    if (end.getTime() === day.getTime()) end = null;
+  } else if (endDateStr === '') {
+    end = null; // Explicit single-day.
+  } else {
+    end = undefined; // Preserve previous duration.
+  }
+
   return prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM "Project" WHERE id = ${projectId} FOR UPDATE`;
-    const project = await tx.project.findUnique({ where: { id: projectId }, select: { status: true, installDate: true } });
+    const project = await tx.project.findUnique({
+      where: { id: projectId },
+      select: { status: true, installDate: true, installEndDate: true },
+    });
     if (!project) throw new SchedulingError('Project not found.');
 
     const status = project.status as ProjectStatusValue;
@@ -127,7 +158,22 @@ export function scheduleProject(
       );
     }
 
-    await tx.project.update({ where: { id: projectId }, data: { installDate: day } });
+    let installEndDate: Date | null;
+    if (end === undefined) {
+      // Shift, preserving the previous duration (if the project had a range).
+      const prevDuration =
+        project.installDate && project.installEndDate
+          ? project.installEndDate.getTime() - project.installDate.getTime()
+          : 0;
+      installEndDate = prevDuration > 0 ? new Date(day.getTime() + prevDuration) : null;
+    } else {
+      installEndDate = end;
+    }
+
+    await tx.project.update({
+      where: { id: projectId },
+      data: { installDate: day, installEndDate },
+    });
     await recordActivity(tx, {
       actorId,
       action: 'project.schedule',
@@ -135,6 +181,8 @@ export function scheduleProject(
       entityId: projectId,
       detail: {
         date: dateStr,
+        endDate: installEndDate ? installEndDate.toISOString().slice(0, 10) : null,
+        days: installEndDate ? Math.round((installEndDate.getTime() - day.getTime()) / DAY_MS) + 1 : 1,
         previous: project.installDate ? project.installDate.toISOString().slice(0, 10) : null,
       },
     });

@@ -20,7 +20,7 @@
 import { prisma } from '@/lib/db';
 import { recordActivity } from '@/modules/activity/activity.service';
 import {
-  reserveTx,
+  reserveUpToTx,
   consumeTx,
   releaseTx,
   InventoryError,
@@ -97,10 +97,10 @@ export function nonInventoryTransitions(status: ProjectStatusValue): TransitionO
 export class WorkflowError extends Error {}
 
 /**
- * A transition blocked because a line's stock is insufficient to reserve at
- * Contract Signed (FR-9, AD-3). Carries the shortfall so the UI can name the
- * model and point the user to Purchases. No partial reservation is committed —
- * the whole transaction rolls back.
+ * A transition blocked because a line's reserved stock is insufficient to
+ * complete the project (FR-9, AD-3). Carries the shortfall so the UI can point
+ * the user to the project's Installation tab / Purchases. No partial consume is
+ * committed — the whole transaction rolls back.
  */
 export class WorkflowShortfallError extends WorkflowError {
   constructor(
@@ -108,22 +108,42 @@ export class WorkflowShortfallError extends WorkflowError {
     readonly available: number,
   ) {
     super(
-      `Not enough stock to reserve for this project (requested ${requested}, available ${available}). Add stock via Purchases and try again.`,
+      `Not all stock is reserved for this project (needed ${requested}, reserved ${available}). Purchase and reserve the missing items, then try again.`,
     );
     this.name = 'WorkflowShortfallError';
   }
 }
 
+type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
+
+/**
+ * All Active reservations belonging to an equipment line. The initial reserve
+ * uses the line id itself; procurement top-ups use `${lineId}#n` — a startsWith
+ * match gathers both.
+ */
+async function activeLineReservations(tx: Tx, lineId: string) {
+  return tx.inventoryReservation.findMany({
+    where: { id: { startsWith: lineId }, status: 'Active' },
+    select: { id: true, quantity: true },
+  });
+}
+
 /**
  * Apply the inventory side-effect of a status transition inside the workflow
- * transaction (FR-9, AD-3, AD-4). Each project-equipment line is reserved /
- * consumed / released keyed by its own line id, so the operations are idempotent
- * and serialize on the per-item row lock. A shortfall on any line throws and
- * rolls the whole transition back (no partial reserve). A project with no lines
- * is a clean no-op.
+ * transaction (FR-9, AD-3, AD-4).
+ *
+ *  • Contract Signed reserves *what's available* per line (partial, never
+ *    blocks) — the remainder shows up on the project's procurement shopping
+ *    list and is topped up as purchases arrive (reservation ids `lineId#n`).
+ *  • Completed requires every line to be fully reserved, then consumes all its
+ *    reservations; a shortfall rolls the transition back.
+ *  • Cancelled releases every active reservation of every line.
+ *
+ * Operations are idempotent by reservation id and serialize on the per-item row
+ * lock. A project with no lines is a clean no-op.
  */
 async function applyInventoryEffect(
-  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  tx: Tx,
   projectId: string,
   to: ProjectStatusValue,
   actorId?: string | null,
@@ -143,11 +163,21 @@ async function applyInventoryEffect(
       if (!inventoryItemId) {
         throw new WorkflowError('An assigned equipment model has no inventory record.');
       }
-      await reserveTx(tx, inventoryItemId, line.id, line.quantity, actorId);
+      await reserveUpToTx(tx, inventoryItemId, line.id, line.quantity, actorId);
     } else if (to === 'Completed') {
-      await consumeTx(tx, line.id, actorId);
+      const reservations = await activeLineReservations(tx, line.id);
+      const reserved = reservations.reduce((sum, r) => sum + r.quantity, 0);
+      if (reserved < line.quantity) {
+        throw new WorkflowShortfallError(line.quantity, reserved);
+      }
+      for (const r of reservations) {
+        await consumeTx(tx, r.id, actorId);
+      }
     } else if (to === 'Cancelled') {
-      await releaseTx(tx, line.id, actorId);
+      const reservations = await activeLineReservations(tx, line.id);
+      for (const r of reservations) {
+        await releaseTx(tx, r.id, actorId);
+      }
     }
   }
 }

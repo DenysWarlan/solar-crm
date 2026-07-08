@@ -135,6 +135,10 @@ model Project {
   capacityKw            Decimal             @db.Decimal(10, 2)
   status                ProjectStatus       @default(NewLead)
   installDate           DateTime?
+  /// Last day of the installation range (inclusive); null = single-day install.
+  installEndDate        DateTime?
+  /// Completed installation-checklist step keys (see INSTALL_STEPS).
+  installSteps          String[]            @default([])
   createdAt             DateTime            @default(now())
   updatedAt             DateTime            @updatedAt
 
@@ -226,7 +230,7 @@ model ProjectLabor {
   @@index([projectId])
 }
 
-/// The six Equipment Categories (FR-11). Declaration order is the catalog
+/// The Equipment Categories (FR-11). Declaration order is the catalog
 /// filter/display order. A model's category is fixed once it is referenced by
 /// a purchase item or assigned equipment (FR-12) because the spec JSON schema
 /// is category-bound.
@@ -237,6 +241,7 @@ enum EquipmentCategory {
   MountingSystem
   Optimizer
   Cable
+  Electrical
 }
 
 /// A catalog model of a physical component (FR-12). Defined once with
@@ -253,9 +258,12 @@ model Equipment {
   /// on write (FR-12). Stored as JSON so each category carries its own fields.
   specs        Json              @default("{}")
   warrantyMonths Int?
-  /// Current list price — the source for snapshots taken at assignment/purchase
-  /// time (AD-8). Editing it affects future snapshots only.
+  /// Current client (sale) price — the source for snapshots taken at
+  /// assignment/purchase time (AD-8). Editing it affects future snapshots only.
   price        Decimal           @db.Decimal(12, 2)
+  /// Supplier (purchase) price for margin visibility. Optional — informational
+  /// only; never used for client-facing totals.
+  supplierPrice Decimal?         @db.Decimal(12, 2)
   archivedAt   DateTime?
   createdAt    DateTime          @default(now())
   updatedAt    DateTime          @updatedAt
@@ -477,6 +485,8 @@ model Settings {
   defaultLowStockThreshold Int      @default(5)
   /// Default reporting window length in whole months (rolling from today).
   reportingRangeMonths     Int      @default(12)
+  /// Default labor price per kW used by the project labor calculator.
+  laborPricePerKw          Decimal  @default(0) @db.Decimal(12, 2)
   createdAt                DateTime @default(now())
   updatedAt                DateTime @updatedAt
 }

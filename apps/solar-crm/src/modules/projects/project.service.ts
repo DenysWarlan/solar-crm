@@ -227,6 +227,10 @@ export interface ProjectDetail {
   capacityKw: string;
   status: ProjectStatusValue;
   installDate: Date | null;
+  /** Last day of the installation range (inclusive); null = single-day. */
+  installEndDate: Date | null;
+  /** Completed installation-checklist step keys (see INSTALL_STEPS). */
+  installSteps: string[];
   createdAt: Date;
   updatedAt: Date;
 }
@@ -255,6 +259,8 @@ export async function getProjectDetail(id: string): Promise<ProjectDetail | null
     capacityKw: p.capacityKw.toFixed(2),
     status: p.status as ProjectStatusValue,
     installDate: p.installDate,
+    installEndDate: p.installEndDate,
+    installSteps: p.installSteps,
     createdAt: p.createdAt,
     updatedAt: p.updatedAt,
   };

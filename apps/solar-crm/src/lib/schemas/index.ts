@@ -40,8 +40,18 @@ export const idSchema = z.string().min(1);
 export const moneySchema = z
   .string()
   .trim()
-  .regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid amount')
-  .refine((v) => Number(v) >= 0, 'Amount must be >= 0');
+  .transform((v) => v.replace(',', '.'))
+  .pipe(
+    z
+      .string()
+      .regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid amount')
+      .refine((v) => Number(v) >= 0, 'Amount must be >= 0'),
+  );
+
+/** Optional money: empty input normalizes to null. */
+export const optionalMoneySchema = z
+  .union([z.literal(''), moneySchema])
+  .transform((v) => (v === '' ? null : v));
 
 /** Positive integer quantity. */
 export const positiveIntSchema = z.coerce
@@ -144,12 +154,18 @@ export type ClientFormInput = z.infer<typeof clientFormSchema>;
 /**
  * Positive capacity in kW, kept as a string so it maps onto Prisma Decimal(10,2)
  * without float rounding. Up to 2 decimals; must be strictly greater than 0.
+ * A comma decimal separator ("13,6") is accepted and normalized to a dot.
  */
 export const capacityKwSchema = z
   .string()
   .trim()
-  .regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid capacity in kW')
-  .refine((v) => Number(v) > 0, 'Capacity must be greater than 0');
+  .transform((v) => v.replace(',', '.'))
+  .pipe(
+    z
+      .string()
+      .regex(/^\d+(\.\d{1,2})?$/, 'Enter a valid capacity in kW')
+      .refine((v) => Number(v) > 0, 'Capacity must be greater than 0'),
+  );
 
 /**
  * Create Project payload (FR-10, AD-6). A project is permanently bound to one
@@ -179,13 +195,14 @@ export const EQUIPMENT_CATEGORIES = [
   'MountingSystem',
   'Optimizer',
   'Cable',
+  'Electrical',
 ] as const;
 
 export type EquipmentCategoryValue = (typeof EQUIPMENT_CATEGORIES)[number];
 
 const EQUIPMENT_CATEGORY_SET = new Set<string>(EQUIPMENT_CATEGORIES);
 
-/** True when `value` is one of the six categories (guards untrusted input). */
+/** True when `value` is one of the known categories (guards untrusted input). */
 export function isEquipmentCategory(value: unknown): value is EquipmentCategoryValue {
   return typeof value === 'string' && EQUIPMENT_CATEGORY_SET.has(value);
 }
@@ -206,10 +223,7 @@ export interface SpecFieldMeta {
 
 /** The required spec fields per category. Single source for form + validation. */
 export const CATEGORY_SPEC_FIELDS: Record<EquipmentCategoryValue, readonly SpecFieldMeta[]> = {
-  SolarPanel: [
-    { key: 'wattage', label: 'Wattage (W)', kind: 'int' },
-    { key: 'efficiencyPct', label: 'Efficiency (%)', kind: 'percent' },
-  ],
+  SolarPanel: [{ key: 'wattage', label: 'Wattage (W)', kind: 'int' }],
   Inverter: [
     { key: 'ratedKw', label: 'Rated power (kW)', kind: 'number' },
     { key: 'phases', label: 'Phases', kind: 'enum', options: ['1', '3'] },
@@ -227,6 +241,7 @@ export const CATEGORY_SPEC_FIELDS: Record<EquipmentCategoryValue, readonly SpecF
     { key: 'crossSectionMm2', label: 'Cross-section (mm²)', kind: 'number' },
     { key: 'lengthM', label: 'Length (m)', kind: 'number' },
   ],
+  Electrical: [{ key: 'type', label: 'Type / rating', kind: 'string' }],
 };
 
 function specFieldSchema(f: SpecFieldMeta): z.ZodTypeAny {
@@ -273,6 +288,7 @@ export const equipmentFormSchema = z
     category: z.enum(EQUIPMENT_CATEGORIES),
     warrantyMonths: warrantyMonthsSchema,
     price: moneySchema,
+    supplierPrice: optionalMoneySchema,
     specs: z.record(z.string(), z.unknown()),
   })
   .superRefine((val, ctx) => {
@@ -458,6 +474,8 @@ export const settingsUpdateSchema = z.object({
     .int('Must be a whole number')
     .min(1, 'At least 1 month')
     .max(60, 'At most 60 months'),
+  /** Default labor price per kW for the project labor calculator. */
+  laborPricePerKw: moneySchema,
 });
 
 export type SettingsUpdateInput = z.infer<typeof settingsUpdateSchema>;

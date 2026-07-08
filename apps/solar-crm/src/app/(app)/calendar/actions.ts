@@ -10,13 +10,16 @@ export interface ScheduleActionResult {
 }
 
 /**
- * Schedule (or reschedule) a project's installation onto a day (FR-22). RBAC-gated
- * on `calendar:update` (AD-5). The service rejects a malformed/past date and a
+ * Schedule (or reschedule) a project's installation onto a day range (FR-22).
+ * `endDate` sets the inclusive last day ('' = single-day; omitted = preserve the
+ * previous duration when dragging). RBAC-gated on `calendar:update` (AD-5). The
+ * service rejects a malformed/past date, an end before the start, and a
  * non-schedulable status; on success the calendar is revalidated so the move shows.
  */
 export async function scheduleProjectAction(
   projectId: string,
   date: string,
+  endDate?: string,
 ): Promise<ScheduleActionResult> {
   let actor;
   try {
@@ -27,7 +30,7 @@ export async function scheduleProjectAction(
   }
 
   try {
-    await scheduleProject(projectId, date, actor.id);
+    await scheduleProject(projectId, date, endDate, actor.id);
     revalidatePath('/calendar');
     revalidatePath('/projects');
     revalidatePath(`/projects/${projectId}`);

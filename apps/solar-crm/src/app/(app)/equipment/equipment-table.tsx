@@ -115,7 +115,7 @@ export function EquipmentTable({
                   Category
                 </th>
                 <th scope="col" className="border-b border-border px-4 py-2.5 text-right font-medium text-muted-foreground">
-                  Price
+                  Client price
                 </th>
                 <th scope="col" className="border-b border-border px-4 py-2.5 text-right font-medium text-muted-foreground">
                   Available

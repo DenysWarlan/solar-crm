@@ -260,6 +260,66 @@ export async function reserveTx(
 }
 
 /**
+ * Reserve *up to* `quantity` on an item within an existing transaction — the
+ * non-blocking variant used by the procurement flow. Reserves
+ * min(quantity, Available) and reports how much was applied; reserving 0 (item
+ * out of stock) is a quiet no-op. Idempotent by `reservationId` like `reserveTx`.
+ */
+export async function reserveUpToTx(
+  tx: Prisma.TransactionClient,
+  inventoryItemId: string,
+  reservationId: string,
+  quantity: number,
+  actorId?: string | null,
+): Promise<MutationResult & { reservedQuantity: number }> {
+  if (!Number.isInteger(quantity) || quantity <= 0) {
+    throw new InventoryError('Reservation quantity must be a positive whole number.');
+  }
+  await lockItem(tx, inventoryItemId);
+  const item = await tx.inventoryItem.findUnique({ where: { id: inventoryItemId } });
+  if (!item) throw new InventoryError('Inventory item not found.');
+
+  const existing = await tx.inventoryReservation.findUnique({ where: { id: reservationId } });
+  if (existing) {
+    return {
+      applied: false,
+      total: item.total,
+      available: item.available,
+      reserved: item.reserved,
+      reservedQuantity: existing.status === 'Active' ? existing.quantity : 0,
+    };
+  }
+
+  const take = Math.min(quantity, item.available);
+  if (take <= 0) {
+    return {
+      applied: false,
+      total: item.total,
+      available: item.available,
+      reserved: item.reserved,
+      reservedQuantity: 0,
+    };
+  }
+
+  const available = item.available - take;
+  const reserved = item.reserved + take;
+  assertInvariant(item.total, available, reserved);
+
+  await tx.inventoryItem.update({ where: { id: inventoryItemId }, data: { available, reserved } });
+  await tx.inventoryReservation.create({
+    data: { id: reservationId, inventoryItemId, quantity: take, status: 'Active' },
+  });
+  await recordActivity(tx, {
+    actorId,
+    action: 'inventory.reserve',
+    entityType: 'InventoryItem',
+    entityId: inventoryItemId,
+    detail: { reservationId, quantity: take, requested: quantity, partial: take < quantity },
+  });
+  return { applied: true, total: item.total, available, reserved, reservedQuantity: take };
+}
+
+/**
  * Reserve `quantity` on an item (FR-14), running its own row-locked transaction.
  */
 export function reserve(

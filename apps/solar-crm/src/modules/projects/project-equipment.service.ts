@@ -207,6 +207,59 @@ export function addProjectEquipment(
 }
 
 /**
+ * Set (upsert) an equipment line's quantity — used by the clamp calculator so
+ * recalculating updates the existing line instead of erroring on the unique
+ * [projectId, equipmentId] constraint. Creating snapshots the current catalog
+ * price; updating keeps the original snapshot (AD-8) and only moves quantity.
+ * Same gates as `addProjectEquipment`.
+ */
+export function upsertProjectEquipmentQuantity(
+  projectId: string,
+  equipmentId: string,
+  quantity: number,
+  actorId?: string | null,
+) {
+  if (!Number.isInteger(quantity) || quantity <= 0) {
+    throw new ProjectEquipmentError('Quantity must be a whole number greater than 0.');
+  }
+  return prisma.$transaction(async (tx) => {
+    const project = await tx.project.findUnique({
+      where: { id: projectId },
+      select: { status: true },
+    });
+    if (!project) throw new ProjectEquipmentError('Project not found.');
+    if (!canEditEquipmentLines(project.status as ProjectStatusValue)) {
+      throw new ProjectEquipmentError(
+        'Equipment can only be changed before the project reaches Contract Signed.',
+      );
+    }
+
+    const equipment = await tx.equipment.findUnique({
+      where: { id: equipmentId },
+      select: { price: true, archivedAt: true },
+    });
+    if (!equipment) throw new ProjectEquipmentError('That equipment model no longer exists.');
+    if (equipment.archivedAt !== null) {
+      throw new ProjectEquipmentError('That equipment model is archived and cannot be assigned.');
+    }
+
+    const line = await tx.projectEquipment.upsert({
+      where: { projectId_equipmentId: { projectId, equipmentId } },
+      create: { projectId, equipmentId, quantity, unitPriceSnapshot: equipment.price },
+      update: { quantity },
+    });
+    await recordActivity(tx, {
+      actorId,
+      action: 'project.equipment_set_quantity',
+      entityType: 'Project',
+      entityId: projectId,
+      detail: { equipmentId, quantity, unitPrice: line.unitPriceSnapshot.toFixed(2) },
+    });
+    return line;
+  });
+}
+
+/**
  * Remove an equipment line (FR-8). Allowed only before Contract Signed; the
  * removal is logged (AD-9). A no-op returns quietly if the line is already gone.
  */

@@ -54,6 +54,7 @@ export default async function EditEquipmentPage({
           category: equipment.category,
           warrantyMonths: equipment.warrantyMonths,
           price: equipment.price,
+          supplierPrice: equipment.supplierPrice,
           specs: equipment.specs,
           categoryLocked: stock > 0,
         }}

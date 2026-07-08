@@ -43,10 +43,10 @@ export function CalendarBoard(props: Props) {
   const [dragProjectId, setDragProjectId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  function schedule(projectId: string, date: string) {
+  function schedule(projectId: string, date: string, endDate?: string) {
     setError(null);
     startSchedule(async () => {
-      const res = await scheduleProjectAction(projectId, date);
+      const res = await scheduleProjectAction(projectId, date, endDate);
       if (!res.ok) {
         setError(res.error ?? 'Could not schedule.');
         return;
@@ -168,31 +168,51 @@ export function CalendarBoard(props: Props) {
                         </span>
                       </div>
                       <ul className="space-y-1">
-                        {events.map((ev) => (
-                          <li key={ev.id}>
-                            <Link
-                              href={`/projects/${ev.id}`}
-                              draggable={props.canSchedule && !isPast}
-                              onDragStart={
-                                props.canSchedule && !isPast
-                                  ? (e) => {
-                                      e.dataTransfer.setData('text/plain', ev.id);
-                                      setDragProjectId(ev.id);
-                                    }
-                                  : undefined
-                              }
-                              onDragEnd={() => setDragProjectId(null)}
-                              className="block rounded bg-secondary px-1.5 py-1 text-xs hover:bg-secondary/80"
-                              title={`${ev.clientName} — ${statusLabel(ev.status)}`}
-                            >
-                              <span className="flex items-center gap-1">
-                                <span className={cn('h-2 w-2 shrink-0 rounded-full', STATUS_DOT[ev.status] ?? 'bg-muted-foreground')} aria-hidden="true" />
-                                <span className="truncate font-medium">{ev.clientName}</span>
-                              </span>
-                              <span className="truncate text-muted-foreground">{ev.capacityKw} kW · {statusLabel(ev.status)}</span>
-                            </Link>
-                          </li>
-                        ))}
+                        {events.map((ev) => {
+                          const startISO = new Date(ev.installDate).toISOString().slice(0, 10);
+                          const endISO = ev.installEndDate
+                            ? new Date(ev.installEndDate).toISOString().slice(0, 10)
+                            : startISO;
+                          const totalDays =
+                            Math.round(
+                              (Date.parse(`${endISO}T00:00:00Z`) - Date.parse(`${startISO}T00:00:00Z`)) / 86_400_000,
+                            ) + 1;
+                          const dayIndex =
+                            Math.round(
+                              (Date.parse(`${date}T00:00:00Z`) - Date.parse(`${startISO}T00:00:00Z`)) / 86_400_000,
+                            ) + 1;
+                          return (
+                            <li key={ev.id}>
+                              <Link
+                                href={`/projects/${ev.id}`}
+                                draggable={props.canSchedule && !isPast}
+                                onDragStart={
+                                  props.canSchedule && !isPast
+                                    ? (e) => {
+                                        e.dataTransfer.setData('text/plain', ev.id);
+                                        setDragProjectId(ev.id);
+                                      }
+                                    : undefined
+                                }
+                                onDragEnd={() => setDragProjectId(null)}
+                                className={cn(
+                                  'block rounded bg-secondary px-1.5 py-1 text-xs hover:bg-secondary/80',
+                                  totalDays > 1 && date !== startISO && 'border-l-2 border-primary/50',
+                                )}
+                                title={`${ev.clientName} — ${statusLabel(ev.status)}${totalDays > 1 ? ` · ${startISO} → ${endISO}` : ''}`}
+                              >
+                                <span className="flex items-center gap-1">
+                                  <span className={cn('h-2 w-2 shrink-0 rounded-full', STATUS_DOT[ev.status] ?? 'bg-muted-foreground')} aria-hidden="true" />
+                                  <span className="truncate font-medium">{ev.clientName}</span>
+                                </span>
+                                <span className="truncate text-muted-foreground">
+                                  {ev.capacityKw} kW · {statusLabel(ev.status)}
+                                  {totalDays > 1 ? ` · day ${dayIndex}/${totalDays}` : ''}
+                                </span>
+                              </Link>
+                            </li>
+                          );
+                        })}
                       </ul>
                     </div>
                   );
@@ -211,7 +231,8 @@ export function CalendarBoard(props: Props) {
             Unscheduled ({props.unscheduled.length})
           </div>
           <p className="text-xs text-muted-foreground">
-            Drag a project onto a day, or use its date field to schedule.
+            Drag a project onto a day, or pick a start and (optional) end date for a
+            multi-day installation.
           </p>
           {props.unscheduled.length === 0 ? (
             <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
@@ -227,7 +248,7 @@ export function CalendarBoard(props: Props) {
                   disabled={isScheduling}
                   onDragStart={() => setDragProjectId(p.id)}
                   onDragEnd={() => setDragProjectId(null)}
-                  onSchedule={(date) => schedule(p.id, date)}
+                  onSchedule={(date, endDate) => schedule(p.id, date, endDate)}
                 />
               ))}
             </ul>
@@ -251,9 +272,10 @@ function UnscheduledCard({
   disabled: boolean;
   onDragStart: () => void;
   onDragEnd: () => void;
-  onSchedule: (date: string) => void;
+  onSchedule: (date: string, endDate: string) => void;
 }) {
   const [date, setDate] = useState('');
+  const [endDate, setEndDate] = useState('');
   return (
     <li
       draggable
@@ -269,23 +291,39 @@ function UnscheduledCard({
       <p className="mt-0.5 text-xs text-muted-foreground">
         {project.capacityKw} kW · {statusLabel(project.status)}
       </p>
-      <div className="mt-2 flex items-center gap-1.5">
-        <label className="sr-only" htmlFor={`sched-${project.id}`}>
-          Installation date for {project.clientName}
-        </label>
-        <input
-          id={`sched-${project.id}`}
-          type="date"
-          min={todayISO}
-          value={date}
-          onChange={(e) => setDate(e.target.value)}
-          className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-        />
+      <div className="mt-2 space-y-1.5">
+        <div className="flex items-center gap-1.5">
+          <label className="sr-only" htmlFor={`sched-${project.id}`}>
+            Installation start date for {project.clientName}
+          </label>
+          <input
+            id={`sched-${project.id}`}
+            type="date"
+            min={todayISO}
+            value={date}
+            onChange={(e) => setDate(e.target.value)}
+            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+          />
+          <span className="text-xs text-muted-foreground" aria-hidden="true">
+            →
+          </span>
+          <label className="sr-only" htmlFor={`sched-end-${project.id}`}>
+            Installation end date for {project.clientName} (optional)
+          </label>
+          <input
+            id={`sched-end-${project.id}`}
+            type="date"
+            min={date || todayISO}
+            value={endDate}
+            onChange={(e) => setEndDate(e.target.value)}
+            className="h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+          />
+        </div>
         <button
           type="button"
           disabled={disabled || date === ''}
-          onClick={() => onSchedule(date)}
-          className="h-8 shrink-0 rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
+          onClick={() => onSchedule(date, endDate)}
+          className="h-8 w-full rounded-md bg-primary px-2.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
         >
           Set
         </button>

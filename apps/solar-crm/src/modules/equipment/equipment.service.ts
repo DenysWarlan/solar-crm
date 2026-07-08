@@ -123,6 +123,10 @@ export interface EquipmentDetail {
   specs: Record<string, unknown>;
   warrantyMonths: number | null;
   price: string;
+  /** Supplier (purchase) price — null when not recorded. */
+  supplierPrice: string | null;
+  /** price − supplierPrice, or null when no supplier price is recorded. */
+  margin: string | null;
   archivedAt: Date | null;
   inventory: { total: number; available: number; reserved: number; lowStockThreshold: number | null } | null;
 }
@@ -142,6 +146,8 @@ export async function getEquipmentDetail(id: string): Promise<EquipmentDetail | 
     specs: (e.specs ?? {}) as Record<string, unknown>,
     warrantyMonths: e.warrantyMonths,
     price: e.price.toFixed(2),
+    supplierPrice: e.supplierPrice ? e.supplierPrice.toFixed(2) : null,
+    margin: e.supplierPrice ? e.price.sub(e.supplierPrice).toFixed(2) : null,
     archivedAt: e.archivedAt,
     inventory: e.inventoryItem
       ? {
@@ -170,6 +176,7 @@ export interface EquipmentWriteInput {
   category: EquipmentCategoryValue;
   warrantyMonths: number | null;
   price: string;
+  supplierPrice: string | null;
   specs: Record<string, unknown>;
 }
 
@@ -214,6 +221,7 @@ export function createEquipment(input: EquipmentWriteInput, actorId?: string | n
         specs: normalizeSpecs(input.category, input.specs) as Prisma.InputJsonValue,
         warrantyMonths: input.warrantyMonths,
         price: new Prisma.Decimal(input.price),
+        supplierPrice: input.supplierPrice ? new Prisma.Decimal(input.supplierPrice) : null,
         inventoryItem: { create: { total: 0, available: 0, reserved: 0 } },
       },
     });
@@ -264,6 +272,7 @@ export function updateEquipment(
         specs: normalizeSpecs(input.category, input.specs) as Prisma.InputJsonValue,
         warrantyMonths: input.warrantyMonths,
         price: new Prisma.Decimal(input.price),
+        supplierPrice: input.supplierPrice ? new Prisma.Decimal(input.supplierPrice) : null,
       },
     });
     await recordActivity(tx, {

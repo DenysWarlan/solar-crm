@@ -10,6 +10,7 @@
  *     stored in one implicit currency) can never be silently re-denominated. The
  *     check is taken inside the mutating transaction against the live counts.
  */
+import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/db';
 import { recordActivity } from '@/modules/activity/activity.service';
 import { settingsUpdateSchema, type SettingsUpdateInput } from '@/lib/schemas';
@@ -31,9 +32,11 @@ export interface AppSettings {
   defaultCurrency: string;
   defaultLowStockThreshold: number;
   reportingRangeMonths: number;
+  /** Default labor price per kW for the project labor calculator, 2 decimals. */
+  laborPricePerKw: string;
 }
 
-const DEFAULTS: AppSettings = {
+const DEFAULTS = {
   companyName: null,
   companyEmail: null,
   companyPhone: null,
@@ -41,6 +44,7 @@ const DEFAULTS: AppSettings = {
   defaultCurrency: 'USD',
   defaultLowStockThreshold: 5,
   reportingRangeMonths: 12,
+  laborPricePerKw: new Prisma.Decimal(0),
 };
 
 function toSettings(row: {
@@ -51,6 +55,7 @@ function toSettings(row: {
   defaultCurrency: string;
   defaultLowStockThreshold: number;
   reportingRangeMonths: number;
+  laborPricePerKw: Prisma.Decimal;
 }): AppSettings {
   return {
     companyName: row.companyName,
@@ -60,6 +65,7 @@ function toSettings(row: {
     defaultCurrency: row.defaultCurrency,
     defaultLowStockThreshold: row.defaultLowStockThreshold,
     reportingRangeMonths: row.reportingRangeMonths,
+    laborPricePerKw: row.laborPricePerKw.toFixed(2),
   };
 }
 
@@ -71,6 +77,7 @@ const SELECT = {
   defaultCurrency: true,
   defaultLowStockThreshold: true,
   reportingRangeMonths: true,
+  laborPricePerKw: true,
 } as const;
 
 /**
@@ -146,6 +153,7 @@ export async function updateSettings(
         defaultCurrency: data.defaultCurrency,
         defaultLowStockThreshold: data.defaultLowStockThreshold,
         reportingRangeMonths: data.reportingRangeMonths,
+        laborPricePerKw: new Prisma.Decimal(data.laborPricePerKw),
       },
       select: SELECT,
     });

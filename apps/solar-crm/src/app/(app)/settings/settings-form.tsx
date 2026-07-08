@@ -13,6 +13,7 @@ interface AppSettings {
   defaultCurrency: string;
   defaultLowStockThreshold: number;
   reportingRangeMonths: number;
+  laborPricePerKw: string;
 }
 
 interface Props {
@@ -130,6 +131,11 @@ export function SettingsForm({ settings, currencyLocked }: Props) {
             <label htmlFor="reportingRangeMonths" className={labelClass}>Reporting window (months)</label>
             <input id="reportingRangeMonths" name="reportingRangeMonths" type="number" min={1} max={60} step={1} defaultValue={settings.reportingRangeMonths} disabled={pending} className={fieldClass} />
             <p className="text-[11px] text-muted-foreground">Default rolling range on the reports page.</p>
+          </div>
+          <div className="space-y-1">
+            <label htmlFor="laborPricePerKw" className={labelClass}>Labor price per kW</label>
+            <input id="laborPricePerKw" name="laborPricePerKw" type="text" inputMode="decimal" defaultValue={settings.laborPricePerKw} disabled={pending} className={fieldClass} />
+            <p className="text-[11px] text-muted-foreground">Default for the project labor calculator (can be overridden per project).</p>
           </div>
         </div>
       </section>

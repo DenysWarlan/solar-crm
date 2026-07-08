@@ -31,10 +31,10 @@ function inventoryEffectText(option: TransitionOption): string {
     return 'Cancelling releases any stock reserved for this project back to Available. This is terminal and cannot be undone.';
   }
   if (option.to === 'ContractSigned') {
-    return 'Advancing to Contract Signed reserves stock for every assigned equipment line, moving those quantities from Available to Reserved.';
+    return 'Advancing to Contract Signed reserves whatever stock is available for each assigned equipment line. Anything missing appears on the Installation tab shopping list — the move is never blocked by stock.';
   }
   if (option.to === 'Completed') {
-    return 'Completing consumes the reserved stock permanently, reducing both Reserved and Total. This is terminal and cannot be undone.';
+    return 'Completing requires every equipment line to be fully reserved, then consumes the reserved stock permanently. This is terminal and cannot be undone.';
   }
   return 'This move adjusts inventory for the assigned equipment.';
 }

@@ -74,8 +74,18 @@ export default async function EquipmentDetailPage({
         <h2 className="text-sm font-semibold text-foreground">Overview</h2>
         <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <dt className="text-xs font-medium text-muted-foreground">List price</dt>
+            <dt className="text-xs font-medium text-muted-foreground">Client price</dt>
             <dd className="mt-1 text-sm tabular-nums text-foreground">{equipment.price}</dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-muted-foreground">Supplier price</dt>
+            <dd className="mt-1 text-sm tabular-nums text-foreground">
+              {equipment.supplierPrice ?? '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs font-medium text-muted-foreground">Margin</dt>
+            <dd className="mt-1 text-sm tabular-nums text-foreground">{equipment.margin ?? '—'}</dd>
           </div>
           <div>
             <dt className="text-xs font-medium text-muted-foreground">Warranty</dt>

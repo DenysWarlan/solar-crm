@@ -46,11 +46,19 @@ export default async function CalendarPage({
     canSchedule ? listUnscheduledSchedulable() : Promise.resolve([]),
   ]);
 
-  // Bucket installs by their UTC day for O(1) cell lookup in the client.
+  // Bucket installs by UTC day for O(1) cell lookup in the client. A range
+  // install appears on every day it spans, clamped to the visible grid.
+  const DAY_MS = 24 * 60 * 60 * 1000;
   const installsByDay: Record<string, CalendarInstall[]> = {};
   for (const it of installs) {
-    const key = toISODate(it.installDate);
-    (installsByDay[key] ??= []).push(it);
+    const start = Math.max(it.installDate.getTime(), grid.rangeStart.getTime());
+    const end = Math.min(
+      (it.installEndDate ?? it.installDate).getTime(),
+      grid.rangeEndExclusive.getTime() - DAY_MS,
+    );
+    for (let t = start; t <= end; t += DAY_MS) {
+      (installsByDay[toISODate(new Date(t))] ??= []).push(it);
+    }
   }
 
   return (

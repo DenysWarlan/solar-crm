@@ -104,6 +104,56 @@ export function addProjectLabor(
   });
 }
 
+/** Marker prefix identifying the auto-calculated labor line (one per project). */
+export const CALCULATED_LABOR_PREFIX = 'Installation work — ';
+
+/**
+ * Labor calculator: total = price per kW × project capacity. Replaces any
+ * previous calculated line (identified by {@link CALCULATED_LABOR_PREFIX}) so
+ * recalculating never duplicates. Manually added lines are untouched. The
+ * price per kW defaults to the Settings value in the UI but the value passed
+ * here is whatever the user confirmed for this project (per-project override).
+ */
+export function calculateProjectLabor(
+  projectId: string,
+  pricePerKw: string,
+  actorId?: string | null,
+) {
+  return prisma.$transaction(async (tx) => {
+    const project = await tx.project.findUnique({
+      where: { id: projectId },
+      select: { status: true, capacityKw: true },
+    });
+    if (!project) throw new ProjectLaborError('Project not found.');
+    if (!canEditLaborLines(project.status as ProjectStatusValue)) {
+      throw new ProjectLaborError('Labor cannot be changed on a completed or cancelled project.');
+    }
+
+    const price = new Prisma.Decimal(pricePerKw);
+    const total = price.mul(project.capacityKw);
+    const description = `${CALCULATED_LABOR_PREFIX}${project.capacityKw.toFixed(2)} kW × ${price.toFixed(2)}/kW`;
+
+    await tx.projectLabor.deleteMany({
+      where: { projectId, description: { startsWith: CALCULATED_LABOR_PREFIX } },
+    });
+    const line = await tx.projectLabor.create({
+      data: { projectId, description, quantity: 1, unitPrice: total },
+    });
+    await recordActivity(tx, {
+      actorId,
+      action: 'project.labor_calculate',
+      entityType: 'Project',
+      entityId: projectId,
+      detail: {
+        pricePerKw: price.toFixed(2),
+        capacityKw: project.capacityKw.toFixed(2),
+        total: total.toFixed(2),
+      },
+    });
+    return line;
+  });
+}
+
 /**
  * Remove a labor line. Allowed only while the project is not terminal; the
  * removal is logged (AD-9). A no-op returns quietly if the line is already gone.

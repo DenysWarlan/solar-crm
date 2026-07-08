@@ -22,14 +22,22 @@ import {
 } from '@/modules/projects/project-labor.service';
 import { sumMoney } from '@/modules/projects/project-quote.service';
 import {
+  getProjectProcurement,
+  isProcurementActive,
+  INSTALL_STEPS,
+} from '@/modules/projects/project-procurement.service';
+import {
   listProjectDocuments,
   isWarrantyUnlocked,
 } from '@/modules/documents/documents.service';
+import { getSettings } from '@/modules/settings/settings.service';
 import { statusLabel } from '../status-label';
 import { StatusStepper } from './status-stepper';
 import { ProjectEquipmentManager } from './equipment-manager';
+import { ClampCalculator } from './clamp-calculator';
 import { ProjectLaborManager } from './labor-manager';
 import { ProjectDocumentsManager } from './documents-manager';
+import { ProjectInstallationManager } from './installation-manager';
 
 export const metadata = { title: 'Project · Solar Installation CRM' };
 
@@ -40,14 +48,19 @@ const ACTION_LABELS: Record<string, string> = {
   'project.equipment_remove': 'Equipment removed',
   'project.labor_add': 'Labor added',
   'project.labor_remove': 'Labor removed',
+  'project.labor_calculate': 'Labor calculated',
+  'project.equipment_set_quantity': 'Equipment quantity set',
+  'project.stock_reserved': 'Stock reserved',
+  'project.install_step': 'Installation step updated',
 };
 
-const TABS = ['overview', 'equipment', 'labor', 'documents', 'notes', 'activity'] as const;
+const TABS = ['overview', 'equipment', 'labor', 'installation', 'documents', 'notes', 'activity'] as const;
 type Tab = (typeof TABS)[number];
 const TAB_LABELS: Record<Tab, string> = {
   overview: 'Overview',
   equipment: 'Equipment',
   labor: 'Labor',
+  installation: 'Installation',
   documents: 'Documents',
   notes: 'Notes',
   activity: 'Activity',
@@ -90,6 +103,7 @@ export default async function ProjectDetailPage({
 
   const labor = tab === 'labor' ? await getProjectLabor(id) : null;
   const canEditLabor = canUpdate && canEditLaborLines(project.status);
+  const laborSettings = tab === 'labor' ? await getSettings() : null;
 
   // Overview price summary: equipment + labor snapshot totals and their sum.
   const costSummary =
@@ -100,6 +114,8 @@ export default async function ProjectDetailPage({
           total: sumMoney(eq.totalCost, lab.totalCost),
         }))
       : null;
+
+  const procurement = tab === 'installation' ? await getProjectProcurement(id) : null;
 
   const documents = tab === 'documents' ? await listProjectDocuments(id) : [];
   const canUploadDocs = can(actor.role, 'documents', 'create');
@@ -179,7 +195,12 @@ export default async function ProjectDetailPage({
               <div>
                 <dt className="text-xs font-medium text-muted-foreground">Install date</dt>
                 <dd className="mt-1 text-sm tabular-nums text-foreground">
-                  {project.installDate ? new Date(project.installDate).toISOString().slice(0, 10) : 'Not scheduled'}
+                  {project.installDate
+                    ? new Date(project.installDate).toISOString().slice(0, 10) +
+                      (project.installEndDate
+                        ? ` → ${new Date(project.installEndDate).toISOString().slice(0, 10)}`
+                        : '')
+                    : 'Not scheduled'}
                 </dd>
               </div>
             </dl>
@@ -238,6 +259,9 @@ export default async function ProjectDetailPage({
       {tab === 'equipment' && equipment ? (
         <section className="space-y-3">
           <h2 className="text-sm font-semibold text-foreground">Equipment</h2>
+          {canEditEquipment ? (
+            <ClampCalculator projectId={project.id} options={pickerOptions} />
+          ) : null}
           <ProjectEquipmentManager
             projectId={project.id}
             lines={equipment.lines}
@@ -256,6 +280,22 @@ export default async function ProjectDetailPage({
             lines={labor.lines}
             totalCost={labor.totalCost}
             canEdit={canEditLabor}
+            capacityKw={project.capacityKw}
+            defaultPricePerKw={laborSettings?.laborPricePerKw ?? '0.00'}
+          />
+        </section>
+      ) : null}
+
+      {tab === 'installation' && procurement ? (
+        <section className="space-y-3">
+          <h2 className="text-sm font-semibold text-foreground">Installation</h2>
+          <ProjectInstallationManager
+            projectId={project.id}
+            procurement={procurement}
+            steps={INSTALL_STEPS}
+            doneSteps={project.installSteps}
+            canUpdate={canUpdate}
+            procurementActive={isProcurementActive(project.status)}
           />
         </section>
       ) : null}

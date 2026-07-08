@@ -26,6 +26,7 @@ interface FormValues {
   category: EquipmentCategoryValue;
   warrantyMonths: string;
   price: string;
+  supplierPrice: string;
   specs: Record<string, string>;
 }
 
@@ -36,14 +37,27 @@ export interface EquipmentFormInitial {
   category: EquipmentCategoryValue;
   warrantyMonths: number | null;
   price: string;
+  supplierPrice: string | null;
   specs: Record<string, unknown>;
   /** Category is locked when the model is already referenced (has stock/refs). */
   categoryLocked: boolean;
 }
 
-function toStringSpecs(specs: Record<string, unknown>): Record<string, string> {
+/**
+ * Map stored specs to form strings, keeping only the keys the category
+ * currently defines. Stored rows may carry keys from retired spec fields
+ * (e.g. efficiencyPct); the strict schema would reject them with an error
+ * attached to an input that is no longer rendered.
+ */
+function toStringSpecs(
+  specs: Record<string, unknown>,
+  category: EquipmentCategoryValue,
+): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(specs)) out[k] = v == null ? '' : String(v);
+  for (const f of CATEGORY_SPEC_FIELDS[category]) {
+    const v = specs[f.key];
+    out[f.key] = v == null ? '' : String(v);
+  }
   return out;
 }
 
@@ -66,7 +80,8 @@ export function EquipmentForm({ initial }: { initial?: EquipmentFormInitial }) {
       category: initial?.category ?? 'SolarPanel',
       warrantyMonths: initial?.warrantyMonths != null ? String(initial.warrantyMonths) : '',
       price: initial?.price ?? '',
-      specs: initial ? toStringSpecs(initial.specs) : {},
+      supplierPrice: initial?.supplierPrice ?? '',
+      specs: initial ? toStringSpecs(initial.specs, initial.category) : {},
     },
     mode: 'onBlur',
   });
@@ -93,6 +108,7 @@ export function EquipmentForm({ initial }: { initial?: EquipmentFormInitial }) {
         category: values.category,
         warrantyMonths: values.warrantyMonths,
         price: values.price,
+        supplierPrice: values.supplierPrice,
         specs: values.specs,
       } as never;
       const res = isEdit
@@ -158,9 +174,25 @@ export function EquipmentForm({ initial }: { initial?: EquipmentFormInitial }) {
           {errors.category ? <p className="text-xs text-destructive">{errors.category.message}</p> : null}
         </div>
         <div className="space-y-1.5">
-          <Label htmlFor="eq-price">Price</Label>
+          <Label htmlFor="eq-price">Client price</Label>
           <Input id="eq-price" inputMode="decimal" placeholder="e.g. 250.00" aria-invalid={!!errors.price} {...form.register('price')} />
           {errors.price ? <p className="text-xs text-destructive">{errors.price.message}</p> : null}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="eq-supplier-price">Supplier price</Label>
+          <Input
+            id="eq-supplier-price"
+            inputMode="decimal"
+            placeholder="Optional, e.g. 180.00"
+            aria-invalid={!!errors.supplierPrice}
+            {...form.register('supplierPrice')}
+          />
+          {errors.supplierPrice ? (
+            <p className="text-xs text-destructive">{errors.supplierPrice.message}</p>
+          ) : null}
         </div>
       </div>
 
